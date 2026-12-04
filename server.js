@@ -19,6 +19,11 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // --- REST API ---
 
+// Health check for cloud deployments (Render, Railway, Fly.io)
+app.get('/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
 // Snapshot of portfolio balances, active orders/alerts, and executed trades
 app.get('/api/state', (_req, res) => {
   const { portfolio: portfolioSnapshot, executedTrades } = portfolio.getState();

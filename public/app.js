@@ -321,7 +321,8 @@ function setWsStatus(state) {
 
 function connectWebSocket() {
   setWsStatus('connecting');
-  const socket = new WebSocket(`ws://${location.host}`);
+  const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(`${wsProtocol}//${location.host}`);
 
   socket.addEventListener('open', () => setWsStatus('open'));
 
