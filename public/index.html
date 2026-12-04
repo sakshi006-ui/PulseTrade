@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseTrade — Live Trading Engine</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+  <!-- Toast Banner Stack -->
+  <div id="toast-container" class="fixed right-4 top-4 z-50 flex w-80 flex-col gap-2"></div>
+
+  <!-- Top Bar -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight text-white">PulseTrade</h1>
+        <p class="text-xs text-slate-400">O(1) Order Book • 60s Sliding Window • Idempotent Execution</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="rounded-lg border border-slate-800 bg-slate-950 px-3.5 py-2">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">Virtual Cash</div>
+          <div id="cash-balance" class="font-mono text-sm font-semibold text-emerald-400">₹1,00,000.00</div>
+        </div>
+
+        <div class="rounded-lg border border-slate-800 bg-slate-950 px-3.5 py-2">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">Active Rules</div>
+          <div id="active-rules-count" class="font-mono text-sm font-semibold text-sky-400">0</div>
+        </div>
+
+        <div class="flex items-center gap-2 rounded-full border border-slate-800 bg-slate-950 px-3.5 py-2 text-xs font-medium">
+          <span id="ws-dot" class="h-2.5 w-2.5 rounded-full bg-amber-400"></span>
+          <span id="ws-status" class="text-slate-300">Connecting...</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-6xl space-y-6 px-6 py-6">
+    <!-- Live Market Watch -->
+    <section>
+      <div class="mb-3 flex items-center justify-between">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Live Market Watch</h2>
+        <span class="text-xs text-slate-500">500ms simulated feed • Use crash/spike buttons for live demos</span>
+      </div>
+      <div id="market-grid" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"></div>
+    </section>
+
+    <!-- Middle Section: Create Rule Form + Active Rules -->
+    <section class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <!-- Create Rule Form -->
+      <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-5">
+        <h2 class="mb-4 text-sm font-semibold uppercase tracking-wider text-slate-300">Create Rule</h2>
+        <form id="rule-form" class="space-y-4">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="symbol" class="mb-1 block text-xs text-slate-400">Symbol</label>
+              <select id="symbol" name="symbol" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none">
+                <option value="INFY">INFY</option>
+                <option value="TCS">TCS</option>
+                <option value="RELIANCE">RELIANCE</option>
+                <option value="HDFCBANK">HDFCBANK</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="rule-type" class="mb-1 block text-xs text-slate-400">Rule Type</label>
+              <select id="rule-type" name="type" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none">
+                <option value="LIMIT_ORDER">LIMIT_ORDER</option>
+                <option value="VOLATILITY_ALERT">VOLATILITY_ALERT</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Limit Order Fields -->
+          <div id="limit-fields" class="grid grid-cols-3 gap-3">
+            <div>
+              <label for="side" class="mb-1 block text-xs text-slate-400">Side</label>
+              <select id="side" name="side" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none">
+                <option value="BUY">BUY</option>
+                <option value="SELL">SELL</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="quantity" class="mb-1 block text-xs text-slate-400">Qty</label>
+              <input id="quantity" name="quantity" type="number" min="1" step="1" value="10" required
+                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none" />
+            </div>
+
+            <div>
+              <label for="target-price" class="mb-1 block text-xs text-slate-400">Target (₹)</label>
+              <input id="target-price" name="targetPrice" type="number" min="0.01" step="0.01" placeholder="1450" required
+                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none" />
+            </div>
+          </div>
+
+          <!-- Volatility Alert Field -->
+          <div id="volatility-fields" class="hidden">
+            <label for="threshold-percent" class="mb-1 block text-xs text-slate-400">Volatility Threshold (% move in 60s)</label>
+            <input id="threshold-percent" name="thresholdPercent" type="number" min="0.1" step="0.1" value="2"
+              class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none" />
+          </div>
+
+          <button type="submit"
+            class="w-full rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-500 active:scale-[0.99]">
+            Submit Rule
+          </button>
+        </form>
+      </div>
+
+      <!-- Active Rules List -->
+      <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-7">
+        <div class="mb-4 flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Active Rules</h2>
+          <span class="text-xs text-slate-500">Evaluated in O(1) per symbol tick</span>
+        </div>
+        <div id="active-rules-list" class="space-y-2.5">
+          <p class="py-6 text-center text-sm text-slate-500">No active rules. Create a limit order or volatility alert to begin.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Executed Trades & Alerts Ledger -->
+    <section class="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+      <div class="mb-4 flex items-center justify-between">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Executed Trades &amp; Alerts Ledger</h2>
+        <span id="holdings-summary" class="font-mono text-xs text-slate-400">Holdings: None</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead>
+            <tr class="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">
+              <th class="pb-2.5 pr-4">Time</th>
+              <th class="pb-2.5 pr-4">Event</th>
+              <th class="pb-2.5 pr-4">Symbol</th>
+              <th class="pb-2.5 pr-4">Details</th>
+              <th class="pb-2.5 text-right">Price</th>
+            </tr>
+          </thead>
+          <tbody id="ledger-body" class="divide-y divide-slate-800/70">
+            <tr id="ledger-empty">
+              <td colspan="5" class="py-6 text-center text-slate-500">No executions or alerts yet.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
