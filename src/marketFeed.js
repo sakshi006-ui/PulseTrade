@@ -1,7 +1,7 @@
 import { WebSocket } from 'ws';
 import { orderEngine } from './orderEngine.js';
 
-// Initial base prices (in INR) for our 4 tracked equities
+// Initial fallback base prices (in INR) for our 4 tracked NSE equities
 const BASE_PRICES = {
   INFY: 1480,
   TCS: 3890,
@@ -9,23 +9,28 @@ const BASE_PRICES = {
   HDFCBANK: 1680,
 };
 
+const YAHOO_POLL_MS = 5_000;
+const YAHOO_TIMEOUT_MS = 3_500;
+// Keep manual /api/shock demo prices intact briefly before Yahoo re-anchors them
+const SHOCK_COOLDOWN_MS = 10_000;
+
 // Mutable state holding the latest price per symbol
 const currentPrices = new Map(Object.entries(BASE_PRICES));
+const shockCooldownUntil = new Map();
 
-// Module-level reference to the active WebSocketServer so helpers can broadcast
+// Active feed mode: 'LIVE YAHOO' when Yahoo Finance responds, otherwise 'SIMULATION'
+let feedMode = 'SIMULATION';
+
+// Module-level references to the active WebSocketServer and timers
 let activeWss = null;
 let tickTimer = null;
+let yahooTimer = null;
+let feedRunId = 0;
 
-/**
- * Round a number to 2 decimal places (standard currency precision).
- */
 function roundPrice(value) {
   return Math.round(value * 100) / 100;
 }
 
-/**
- * Compute a new price after applying a percentage change, floored at 0.01.
- */
 function applyPercentChange(price, percentChange) {
   const nextPrice = price * (1 + percentChange / 100);
   return roundPrice(Math.max(0.01, nextPrice));
@@ -45,15 +50,24 @@ export function broadcast(payload) {
   }
 }
 
-/**
- * Build a standardized TICK event object.
- */
+function setFeedMode(nextMode) {
+  if (feedMode === nextMode) return;
+  feedMode = nextMode;
+  console.log(`[FEED] Mode switched to ${feedMode}`);
+  broadcast({ type: 'FEED_MODE', mode: feedMode });
+}
+
+export function getFeedMode() {
+  return feedMode;
+}
+
 function createTick(symbol, price) {
   return {
     type: 'TICK',
     symbol,
     price,
     timestamp: Date.now(),
+    feedMode,
   };
 }
 
@@ -65,6 +79,55 @@ function publishTick(symbol, price) {
   orderEngine.evaluateTick(tick);
   broadcast(tick);
   return tick;
+}
+
+/**
+ * Fetch a single NSE quote from Yahoo Finance's public chart endpoint.
+ * Returns a rounded INR price or null if unreachable/invalid.
+ */
+async function fetchYahooQuote(symbol) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}.NS?interval=1m&range=1d`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+    signal: AbortSignal.timeout(YAHOO_TIMEOUT_MS),
+  });
+  if (!res.ok) return null;
+
+  const data = await res.json();
+  const marketPrice = data?.chart?.result?.[0]?.meta?.regularMarketPrice;
+  if (typeof marketPrice !== 'number' || !Number.isFinite(marketPrice) || marketPrice <= 0) {
+    return null;
+  }
+  return roundPrice(marketPrice);
+}
+
+/**
+ * Poll Yahoo Finance for all tracked symbols every 5s.
+ * Updates live prices when reachable, or falls back cleanly to SIMULATION.
+ */
+export async function syncYahooQuotes() {
+  const runId = feedRunId;
+  const symbols = Array.from(currentPrices.keys());
+  const results = await Promise.allSettled(symbols.map((sym) => fetchYahooQuote(sym)));
+  if (runId !== feedRunId) return false;
+
+  let anySuccess = false;
+  const now = Date.now();
+
+  results.forEach((result, index) => {
+    if (result.status !== 'fulfilled' || result.value === null) return;
+    anySuccess = true;
+
+    const symbol = symbols[index];
+    const cooldownEnd = shockCooldownUntil.get(symbol) ?? 0;
+    if (now < cooldownEnd) return;
+
+    currentPrices.set(symbol, result.value);
+    publishTick(symbol, result.value);
+  });
+
+  setFeedMode(anySuccess ? 'LIVE YAHOO' : 'SIMULATION');
+  return anySuccess;
 }
 
 /**
@@ -80,28 +143,31 @@ export function triggerShock(symbol, percentChange) {
     throw new Error(`Invalid percentChange: ${percentChange}`);
   }
 
+  shockCooldownUntil.set(key, Date.now() + SHOCK_COOLDOWN_MS);
   const updatedPrice = applyPercentChange(currentPrices.get(key), percentChange);
   currentPrices.set(key, updatedPrice);
 
   return publishTick(key, updatedPrice);
 }
 
-/**
- * Return a plain object snapshot of current prices (useful for initial sync or debugging).
- */
 export function getPrices() {
   return Object.fromEntries(currentPrices);
 }
 
 /**
- * Start the 500ms simulated market feed and attach it to a WebSocketServer.
- * Sends an initial tick per symbol to newly connected clients so the UI renders immediately.
+ * Start the hybrid market feed:
+ * - Polls Yahoo Finance NSE quotes every 5 seconds when reachable
+ * - Emits 500ms ticks (micro-blended in LIVE YAHOO mode, full simulation on fallback)
  */
 export function startMarketFeed(wss, intervalMs = 500) {
   activeWss = wss;
+  const runId = ++feedRunId;
 
-  // Send the latest known price for each symbol as soon as a client connects
+  // Send current feed mode and latest known price per symbol to newly connected clients
   wss.on('connection', (socket) => {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'FEED_MODE', mode: feedMode }));
+    }
     for (const [symbol, price] of currentPrices.entries()) {
       if (socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify(createTick(symbol, price)));
@@ -109,13 +175,21 @@ export function startMarketFeed(wss, intervalMs = 500) {
     }
   });
 
-  // Avoid duplicate intervals if startMarketFeed is called more than once
   if (tickTimer) clearInterval(tickTimer);
+  if (yahooTimer) clearInterval(yahooTimer);
+
+  // Kick off initial Yahoo check immediately (non-blocking), then poll every 5s
+  syncYahooQuotes().catch(() => setFeedMode('SIMULATION'));
+  yahooTimer = setInterval(() => {
+    syncYahooQuotes().catch(() => setFeedMode('SIMULATION'));
+  }, YAHOO_POLL_MS);
 
   tickTimer = setInterval(() => {
+    // Tighter micro-jitter when anchored to Yahoo; standard ±0.3% walk in simulation
+    const maxStep = feedMode === 'LIVE YAHOO' ? 0.05 : 0.3;
+
     for (const [symbol, price] of currentPrices.entries()) {
-      // Uniform random move between -0.3% and +0.3%
-      const randomPercent = (Math.random() * 0.6) - 0.3;
+      const randomPercent = (Math.random() * (maxStep * 2)) - maxStep;
       const updatedPrice = applyPercentChange(price, randomPercent);
       currentPrices.set(symbol, updatedPrice);
 
@@ -124,8 +198,11 @@ export function startMarketFeed(wss, intervalMs = 500) {
   }, intervalMs);
 
   return () => {
+    if (runId === feedRunId) feedRunId += 1;
     clearInterval(tickTimer);
+    clearInterval(yahooTimer);
     tickTimer = null;
+    yahooTimer = null;
     activeWss = null;
   };
 }

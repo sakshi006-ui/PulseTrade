@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer } from 'ws';
-import { broadcast, startMarketFeed, triggerShock } from './src/marketFeed.js';
+import { broadcast, getFeedMode, startMarketFeed, triggerShock } from './src/marketFeed.js';
 import { orderEngine } from './src/orderEngine.js';
 import { portfolio } from './src/portfolio.js';
 
@@ -31,6 +31,7 @@ app.get('/api/state', (_req, res) => {
     portfolio: portfolioSnapshot,
     activeOrders: orderEngine.getActiveRules(),
     executedTrades,
+    feedMode: getFeedMode(),
   });
 });
 
@@ -98,6 +99,7 @@ wss.on('connection', (socket, req) => {
 // Settle triggered orders in portfolio and broadcast execution/alert events over WS
 orderEngine.events.on('executed', (event) => {
   if (event.ruleType === 'VOLATILITY_ALERT') {
+    portfolio.saveSnapshot();
     const payload = { ...event, type: 'ALERT_TRIGGERED' };
     console.log('[ALERT TRIGGERED]', payload);
     broadcast(payload);
@@ -116,7 +118,10 @@ orderEngine.events.on('executed', (event) => {
   }
 });
 
-// Start broadcasting simulated stock ticks every 500ms
+// Restore persisted portfolio + active rules before starting the market feed
+await portfolio.loadSnapshot();
+
+// Start hybrid market feed (5s Yahoo Finance NSE polling + 500ms ticks/fallback)
 const stopMarketFeed = startMarketFeed(wss, 500);
 
 server.listen(PORT, () => {
@@ -124,10 +129,11 @@ server.listen(PORT, () => {
   console.log(`WebSocket feed listening at ws://localhost:${PORT}`);
 });
 
-// Cleanly close timers and sockets on process exit
-function shutdown() {
+// Cleanly close timers, sockets, and flush pending snapshot writes on exit
+async function shutdown() {
   stopMarketFeed();
   wss.close();
+  await portfolio.flushSnapshot();
   server.close(() => process.exit(0));
 }
 

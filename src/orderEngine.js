@@ -74,6 +74,7 @@ export function addRule(input) {
   bucket.push(rule);
   orderBook.set(symbol, bucket);
   rulesByIdempotencyKey.set(idempotencyKey, rule);
+  orderEvents.emit('changed');
 
   return rule;
 }
@@ -213,6 +214,7 @@ export function cancelRule(id) {
 
   rule.status = 'CANCELLED';
   rule.cancelledAt = Date.now();
+  orderEvents.emit('changed');
   return { status: 'CANCELLED', rule };
 }
 
@@ -235,6 +237,29 @@ export function getPriceWindow(symbol) {
 }
 
 /**
+ * Re-hydrate ACTIVE rules from a persisted snapshot without re-emitting 'changed'.
+ */
+export function restoreRules(savedRules = []) {
+  if (!Array.isArray(savedRules)) return 0;
+
+  let restored = 0;
+  for (const item of savedRules) {
+    if (!item || item.status !== 'ACTIVE' || !item.symbol || !item.id) continue;
+    const key = item.idempotencyKey || item.id;
+    if (rulesByIdempotencyKey.has(key)) continue;
+
+    const symbol = String(item.symbol).toUpperCase();
+    const rule = { ...item, symbol, idempotencyKey: key };
+    const bucket = orderBook.get(symbol) ?? [];
+    bucket.push(rule);
+    orderBook.set(symbol, bucket);
+    rulesByIdempotencyKey.set(key, rule);
+    restored += 1;
+  }
+  return restored;
+}
+
+/**
  * Clear all rules and price windows (handy for tests and demos).
  */
 export function resetEngine() {
@@ -251,6 +276,7 @@ export const orderEngine = {
   getRuleById,
   cancelRule,
   markRejected,
+  restoreRules,
   getPriceWindow,
   resetEngine,
   events: orderEvents,

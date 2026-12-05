@@ -30,6 +30,11 @@
         </div>
 
         <div class="flex items-center gap-2 rounded-full border border-slate-800 bg-slate-950 px-3.5 py-2 text-xs font-medium">
+          <span id="feed-mode-dot" class="h-2 w-2 rounded-full bg-amber-400"></span>
+          <span id="feed-mode-text" class="tracking-wide text-amber-300">SIMULATION</span>
+        </div>
+
+        <div class="flex items-center gap-2 rounded-full border border-slate-800 bg-slate-950 px-3.5 py-2 text-xs font-medium">
           <span id="ws-dot" class="h-2.5 w-2.5 rounded-full bg-amber-400"></span>
           <span id="ws-status" class="text-slate-300">Connecting...</span>
         </div>
@@ -42,7 +47,7 @@
     <section>
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Live Market Watch</h2>
-        <span class="text-xs text-slate-500">500ms simulated feed • Use crash/spike buttons for live demos</span>
+        <span id="market-feed-subtitle" class="text-xs text-slate-500">Hybrid NSE feed (5s Yahoo + 500ms ticks) • Use crash/spike buttons for live demos</span>
       </div>
       <div id="market-grid" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"></div>
     </section>

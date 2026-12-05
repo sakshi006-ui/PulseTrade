@@ -9,6 +9,8 @@ const activeCountEl = document.getElementById('active-rules-count');
 const holdingsEl = document.getElementById('holdings-summary');
 const wsDot = document.getElementById('ws-dot');
 const wsStatus = document.getElementById('ws-status');
+const feedModeDot = document.getElementById('feed-mode-dot');
+const feedModeText = document.getElementById('feed-mode-text');
 const marketGrid = document.getElementById('market-grid');
 const ruleForm = document.getElementById('rule-form');
 const ruleTypeSelect = document.getElementById('rule-type');
@@ -239,6 +241,7 @@ async function refreshState({ hydrateLedger = false } = {}) {
   const data = await res.json();
   renderPortfolio(data.portfolio);
   renderActiveRules(data.activeOrders);
+  if (data.feedMode) setFeedMode(data.feedMode);
 
   if (hydrateLedger && data.executedTrades.length > 0) {
     for (const trade of data.executedTrades) {
@@ -306,6 +309,17 @@ ruleForm.addEventListener('submit', async (event) => {
 
 // --- WebSocket Connection ---
 
+function setFeedMode(mode) {
+  const isLive = mode === 'LIVE YAHOO';
+  feedModeDot.className = isLive
+    ? 'h-2 w-2 rounded-full bg-sky-400 animate-pulse'
+    : 'h-2 w-2 rounded-full bg-amber-400';
+  feedModeText.className = isLive
+    ? 'tracking-wide text-sky-300'
+    : 'tracking-wide text-amber-300';
+  feedModeText.textContent = mode || 'SIMULATION';
+}
+
 function setWsStatus(state) {
   if (state === 'open') {
     wsDot.className = 'h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse';
@@ -329,7 +343,13 @@ function connectWebSocket() {
   socket.addEventListener('message', (event) => {
     const msg = JSON.parse(event.data);
 
+    if (msg.type === 'FEED_MODE') {
+      setFeedMode(msg.mode);
+      return;
+    }
+
     if (msg.type === 'TICK') {
+      if (msg.feedMode) setFeedMode(msg.feedMode);
       updateMarketTick(msg);
       return;
     }
